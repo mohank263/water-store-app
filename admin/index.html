@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Water Store Admin</title>
+<style>
+body{font-family:system-ui,sans-serif;margin:0;background:#f4f8fb;color:#123}
+header{background:#0277bd;color:#fff;padding:12px 16px;display:flex;justify-content:space-between}
+main{padding:16px;max-width:900px;margin:auto}
+input,select,button{padding:9px;border-radius:6px;border:1px solid #bcd;font:inherit}
+button{background:#0277bd;color:#fff;border:0;cursor:pointer}
+nav button{margin-right:6px;background:#cfe6f5;color:#123}
+nav button.on{background:#0277bd;color:#fff}
+.card{background:#fff;border-radius:10px;padding:12px;margin:10px 0;box-shadow:0 1px 3px #0002}
+.card div{margin:4px 0;overflow-wrap:anywhere}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header><b>Water Store Admin</b><button id="logout" hidden>Logout</button></header>
+<main>
+<form id="login">
+  <input id="email" type="email" placeholder="Admin email" required>
+  <input id="password" type="password" placeholder="Password" required>
+  <button>Login</button>
+  <p id="msg"></p>
+</form>
+<section id="panel" hidden>
+  <nav></nav>
+  <div id="list"></div>
+</section>
+</main>
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/12.6.0/firebase-app.js";
+import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/12.6.0/firebase-auth.js";
+import { getFirestore, collection, doc, getDoc, updateDoc, onSnapshot, query, where } from "https://www.gstatic.com/firebasejs/12.6.0/firebase-firestore.js";
+
+const app = initializeApp({
+  apiKey: "AIzaSyAZjmljPl1P6eIy-UK_KGyqLJztnnwhEFg",
+  authDomain: "water-purifier-app-2412.firebaseapp.com",
+  projectId: "water-purifier-app-2412",
+  appId: "1:170008385924:web:aa350e9986a37ee98925d1",
+});
+const auth = getAuth(app), db = getFirestore(app);
+const $ = (id) => document.getElementById(id);
+const data = { Orders: [], Dealers: [], Service: [] };
+let tab = "Orders", stops = [];
+
+// textContent keeps user-typed text from running as HTML
+function el(tag, text, cls) {
+  const e = document.createElement(tag);
+  if (text !== undefined) e.textContent = text;
+  if (cls) e.className = cls;
+  return e;
+}
+const save = (name, id, changes) => updateDoc(doc(db, name, id), changes).catch((e) => alert(e.message));
+
+function statusSelect(name, row, options) {
+  const s = el("select");
+  options.forEach((o) => s.append(new Option(o, o, false, o === row.status)));
+  s.onchange = () => save(name, row.id, { status: s.value });
+  return s;
+}
+
+const views = {
+  Orders: (o) => [
+    el("b", `#${o.id} · ₹${o.total}`),
+    el("div", `${o.email} (${o.role})`),
+    ...o.items.map((i) => el("div", `${i.name} x ${i.qty} @ ₹${i.price}`)),
+    el("div", `Address: ${o.address}`),
+    statusSelect("orders", o, ["Placed", "Shipped", "Delivered", "Cancelled"]),
+  ],
+  Dealers: (d) => {
+    const yes = el("button", "Approve"), no = el("button", "Reject");
+    yes.onclick = () => save("users", d.id, { approved: true, rejected: false });
+    no.onclick = () => save("users", d.id, { approved: false, rejected: true });
+    return [el("b", d.email), el("div", d.approved ? "Approved" : d.rejected ? "Rejected" : "Pending"), yes, " ", no];
+  },
+  Service: (x) => [
+    el("b", x.issue),
+    el("div", `${x.email} · ${x.phone}`),
+    statusSelect("services", x, ["Open", "In progress", "Closed"]),
+  ],
+};
+
+function render() {
+  document.querySelector("nav").replaceChildren(...Object.keys(views).map((name) => {
+    const b = el("button", `${name} (${data[name].length})`, name === tab ? "on" : "");
+    b.onclick = () => { tab = name; render(); };
+    return b;
+  }));
+  $("list").replaceChildren(...data[tab].map((row) => {
+    const card = el("div", undefined, "card");
+    card.append(...views[tab](row));
+    return card;
+  }));
+}
+
+function watch(name, ref) {
+  return onSnapshot(ref, (snap) => {
+    data[name] = snap.docs.map((d) => ({ id: d.id, ...d.data() }))
+      .sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
+    render();
+  }, (e) => alert(e.message));
+}
+
+$("login").onsubmit = (e) => {
+  e.preventDefault();
+  $("msg").textContent = "";
+  signInWithEmailAndPassword(auth, $("email").value.trim(), $("password").value)
+    .catch((err) => { $("msg").textContent = err.message; });
+};
+$("logout").onclick = () => signOut(auth);
+
+onAuthStateChanged(auth, async (user) => {
+  stops.forEach((stop) => stop());
+  stops = [];
+  const isAdmin = user && (await getDoc(doc(db, "users", user.uid))).data()?.role === "admin";
+  if (user && !isAdmin) {
+    $("msg").textContent = "This account is not an admin.";
+    await signOut(auth);
+    return;
+  }
+  $("login").hidden = isAdmin;
+  $("panel").hidden = $("logout").hidden = !isAdmin;
+  if (!isAdmin) return;
+  stops = [
+    watch("Orders", collection(db, "orders")),
+    watch("Dealers", query(collection(db, "users"), where("role", "==", "dealer"))),
+    watch("Service", collection(db, "services")),
+  ];
+});
+</script>
+</body>
+</html>
